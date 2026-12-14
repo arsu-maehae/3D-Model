@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Export stadium.glb</title>
+<!--
+  Builds the Week 02 rooftop stadium as a named, part-based scene and exports it
+  to stadium.glb with GLTFExporter. Open through a local server and press the button.
+  Units are metres (the viewer calibrates them with Box3).
+-->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body style="font:16px system-ui;padding:24px">
+<button id="go" style="font-size:16px;padding:10px 16px">Download stadium.glb</button>
+<p id="out"></p>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const PI = Math.PI, V3 = THREE.Vector3;
+const L = 184, W = 112, H = 22, PARA = 1.2;
+const A = 84.39 / 2, RIN = 36.5, LANE = 1.22, ROUT = RIN + 8 * LANE, ZC = 4;
+
+const std = (name, color, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ name, color, roughness: 0.85, metalness: 0 }, o));
+const M = {
+  concrete: std('Concrete', '#b4b7b9'),
+  white: std('WhitePaint', '#f1f2f0'),
+  steel: std('SteelWhite', '#f4f5f3', { roughness: 0.4, metalness: 0.25 }),
+  mast: std('MastGrey', '#c9cccd', { roughness: 0.5, metalness: 0.35 }),
+  lamp: std('LampPanel', '#e9ecee', { emissive: '#fff4d6', emissiveIntensity: 0.6, roughness: 0.3 }),
+  seat: std('SeatBlue', '#5f7f9f', { roughness: 0.7 }),
+  ramp: std('RampDeck', '#b9bcbd'),
+  goalNet: std('GoalNet', '#ffffff', { transparent: true, opacity: 0.25, depthWrite: false }),
+  gate: std('GateGreen', '#2f6b4f', { roughness: 0.6, metalness: 0.2 })
+};
+function canvasTex(w, h, draw, repeat) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+const tx = (geo, m4) => { geo.applyMatrix4(m4); return geo; };
+const at = (geo, x, y, z) => geo.translate(x, y, z);
+function node(name, children = [], extras = {}) { const g = new THREE.Group(); g.name = name; g.userData = extras; children.forEach(c => g.add(c)); return g; }
+function m(name, geo, mat) { const me = new THREE.Mesh(geo, mat); me.name = name; return me; }
+
+const root = node('RooftopStadium', [], { source: 'Week 02 rooftop stadium', units: 'metres' });
+
+// ---------- Podium (facade texture tiled through scaled UVs) ----------
+const facade = canvasTex(512, 180, (g, w, h) => {
+  const fh = h / 2, bw = w / 4;
+  g.fillStyle = '#d9dcdc'; g.fillRect(0, 0, w, h);
+  for (let f = 0; f < 2; f++) for (let b = 0; b < 4; b++) {
+    const x = b * bw + 6, y = f * fh + 6, ww = bw - 12, hh = fh - 26;
+    g.fillStyle = '#4c5d6b'; g.fillRect(x, y, ww, hh);
+    g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x, y, ww, hh * 0.35);
+    g.fillStyle = '#c9cccc'; for (let k = 1; k < 4; k++) g.fillRect(x + k * ww / 4 - 1, y, 2, hh);
+  }
+}, true);
+const facadeMat = std('Facade', '#ffffff', { map: facade });
+function wall(len, rotY, x, z) {
+  const g = new THREE.PlaneGeometry(len, H);
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * len / 24, uv.getY(i) * H / 8.4);
+  g.rotateY(rotY); return at(g, x, H / 2, z);
+}
+const walls = mergeGeometries([wall(L, 0, 0, W / 2), wall(L, PI, 0, -W / 2), wall(W, PI / 2, L / 2, 0), wall(W, -PI / 2, -L / 2, 0)]);
+root.add(node('Podium', [
+  m('Podium_Facade', walls, facadeMat),
+  m('Podium_SlabBand', at(new THREE.BoxGeometry(L + 0.8, 1.4, W + 0.8), 0, H - 0.7, 0), M.white)
+], { type: 'Building', label: 'Podium building', floors: 5, tagAnchor: [-55, H * 0.55, W / 2] }));
+
+// ---------- Ramp ----------
+{
+  const parts = [], decks = [];
+  parts.push(at(new THREE.CylinderGeometry(7.5, 7.5, H - 2, 32, 1, false, 0, PI), L / 2, (H - 2) / 2, 0));
+  for (let i = 1; i <= 3; i++) {
+    const y = i * 5.4;
+    decks.push(at(new THREE.RingGeometry(7.5, 13, 40, 1, -PI / 2, PI).rotateX(-PI / 2), L / 2, y, 0));
+    parts.push(at(new THREE.CylinderGeometry(13, 13, 1.4, 48, 1, true, 0, PI), L / 2, y + 0.7, 0));
+  }
+  for (let a = 0.2; a < PI; a += PI / 5) parts.push(at(new THREE.CylinderGeometry(0.35, 0.35, 16.2, 8), L / 2 + Math.sin(a) * 12, 8.1, Math.cos(a) * 12));
+  root.add(node('Ramp', [
+    m('Ramp_Structure', mergeGeometries(parts), std('RampWhite', '#eef0ee', { side: THREE.DoubleSide })),
+    m('Ramp_Decks', mergeGeometries(decks), Object.assign(M.ramp, { side: THREE.DoubleSide }))
+  ], { type: 'Access', label: 'Spiral ramp' }));
+}
+
+// ---------- Roof surfaces: one painted texture shared by Deck, Track and Pitch ----------
+const S = 2048 / L, CW = 2048, CH = Math.round(W * S);
+const X = v => (v + L / 2) * S, Z = v => (v + W / 2) * S;
+function ovalPath(g, r) {
+  g.beginPath(); g.moveTo(X(-A), Z(ZC - r)); g.lineTo(X(A), Z(ZC - r));
+  g.arc(X(A), Z(ZC), r * S, -PI / 2, PI / 2); g.lineTo(X(-A), Z(ZC + r));
+  g.arc(X(-A), Z(ZC), r * S, PI / 2, 3 * PI / 2); g.closePath();
+}
+const roofTex = canvasTex(CW, CH, g => {
+  g.fillStyle = '#9a4238'; g.fillRect(0, 0, CW, CH);
+  g.fillStyle = '#8a8d90'; g.fillRect(0, 0, CW, Z(-43));
+  ovalPath(g, ROUT + 0.4); g.fillStyle = '#c4483b'; g.fill();
+  g.save(); ovalPath(g, RIN); g.clip();
+  for (let i = -10; i < 10; i++) { g.fillStyle = i % 2 ? '#3d8a37' : '#47983f'; g.fillRect(X(i * 100 / 12), 0, 100 / 12 * S + 1, CH); }
+  g.restore();
+  g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = Math.max(1, 0.07 * S);
+  for (let i = 0; i <= 8; i++) { ovalPath(g, RIN + i * LANE); g.stroke(); }
+  g.lineWidth = 0.14 * S; g.strokeStyle = '#fff';
+  const ln = (x1, z1, x2, z2) => { g.beginPath(); g.moveTo(X(x1), Z(z1)); g.lineTo(X(x2), Z(z2)); g.stroke(); };
+  const rect = (x1, z1, x2, z2) => g.strokeRect(X(x1), Z(z1), (x2 - x1) * S, (z2 - z1) * S);
+  const arc = (x, z, r, a0, a1) => { g.beginPath(); g.arc(X(x), Z(z), r * S, a0, a1); g.stroke(); };
+  const dot = (x, z) => { g.beginPath(); g.arc(X(x), Z(z), 0.25 * S, 0, 2 * PI); g.fillStyle = '#fff'; g.fill(); };
+  rect(-50, ZC - 32, 50, ZC + 32); ln(0, ZC - 32, 0, ZC + 32); arc(0, ZC, 9.15, 0, 2 * PI); dot(0, ZC);
+  for (const s of [-1, 1]) {
+    const e = 50 * s;
+    rect(Math.min(e, e - s * 16.5), ZC - 20.16, Math.max(e, e - s * 16.5), ZC + 20.16);
+    rect(Math.min(e, e - s * 5.5), ZC - 9.16, Math.max(e, e - s * 5.5), ZC + 9.16);
+    dot(e - s * 11, ZC);
+    const c = Math.acos(5.5 / 9.15);
+    s > 0 ? arc(e - 11, ZC, 9.15, PI - c, PI + c) : arc(e + 11, ZC, 9.15, -c, c);
+    for (const t of [-1, 1]) arc(e, ZC + 32 * t, 1, 0, 2 * PI);
+  }
+  ln(A, ZC + RIN, A, ZC + ROUT);
+});
+const roofMat = std('RoofPaint', '#ffffff', { map: roofTex, roughness: 0.95 });
+// Oval outline built in world (x, z), then mapped to shape space (x, -z) so that
+// rotateX(-90deg) turns the shape into an upward-facing floor at the right place.
+function ovalPts(r, n = 64) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) { const a = -PI / 2 + PI * i / n; pts.push(new THREE.Vector2(A + r * Math.cos(a), ZC + r * Math.sin(a))); }
+  for (let i = 0; i <= n; i++) { const a = PI / 2 + PI * i / n; pts.push(new THREE.Vector2(-A + r * Math.cos(a), ZC + r * Math.sin(a))); }
+  return pts.map(v => new THREE.Vector2(v.x, -v.y)).reverse(); // to shape space, counter-clockwise
+}
+function flat(shape, y) {
+  const g = new THREE.ShapeGeometry(shape, 1).rotateX(-PI / 2);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) { p.setY(i, y); uv.setXY(i, (p.getX(i) + L / 2) / L, 1 - (p.getZ(i) + W / 2) / W); }
+  return g;
+}
+const deckShape = new THREE.Shape([new THREE.Vector2(-L / 2, -W / 2), new THREE.Vector2(L / 2, -W / 2), new THREE.Vector2(L / 2, W / 2), new THREE.Vector2(-L / 2, W / 2)].map(v => new THREE.Vector2(v.x, v.y)));
+deckShape.holes.push(new THREE.Path(ovalPts(ROUT + 0.4).reverse()));
+const trackShape = new THREE.Shape(ovalPts(ROUT + 0.4)); trackShape.holes.push(new THREE.Path(ovalPts(RIN).reverse()));
+const pitchShape = new THREE.Shape(ovalPts(RIN));
+const parapet = mergeGeometries([
+  at(new THREE.BoxGeometry(L, PARA, 0.35), 0, H + PARA / 2, -W / 2),
+  at(new THREE.BoxGeometry(L, PARA, 0.35), 0, H + PARA / 2, W / 2),
+  at(new THREE.BoxGeometry(0.35, PARA, W), -L / 2, H + PARA / 2, 0),
+  at(new THREE.BoxGeometry(0.35, PARA, W / 2 - 3), L / 2, H + PARA / 2, -(W / 4 + 1.5)),
+  at(new THREE.BoxGeometry(0.35, PARA, W / 2 - 3), L / 2, H + PARA / 2, W / 4 + 1.5)
+]);
+root.add(node('RoofDeck', [m('RoofDeck_Surface', flat(deckShape, H + 0.02), roofMat), m('RoofDeck_Parapet', parapet, M.white)], { type: 'Structure', label: 'Roof deck & parapet', tagAnchor: [-L / 2 + 8, H + PARA, W / 2 - 2] }));
+root.add(node('Track', [m('Track_Surface', flat(trackShape, H + 0.03), roofMat)], { type: 'Sport surface', label: '400 m running track', lanes: 8, tagAnchor: [20, H, ZC + RIN + 5] }));
+root.add(node('Pitch', [m('Pitch_Turf', flat(pitchShape, H + 0.03), roofMat)], { type: 'Sport surface', label: 'Football pitch', size: '100 x 64 m', tagAnchor: [-12, H, ZC + 22] }));
+
+// ---------- Grandstand ----------
+{
+  const rows = [], seats = [];
+  for (let i = 0; i < 10; i++) {
+    const top = 0.5 + i * 0.5, z = -43.5 - i * 0.85;
+    rows.push(at(new THREE.BoxGeometry(110, top, 0.85), 0, H + top / 2, z));
+    seats.push(at(new THREE.BoxGeometry(110, 0.14, 0.45), 0, H + top + 0.07, z + 0.1));
+  }
+  rows.push(at(new THREE.BoxGeometry(112, 7.2, 0.5), 0, H + 3.6, -52.4));
+  root.add(node('Grandstand', [m('Grandstand_Terrace', mergeGeometries(rows), M.concrete), m('Grandstand_Seats', mergeGeometries(seats), M.seat)], { type: 'Seating', label: 'Grandstand', capacity: 1100, tagAnchor: [35, H + 7.2, -51] }));
+}
+
+// ---------- Goals (geometry kept around each goal's own origin) ----------
+for (const [nm, s] of [['Goal_West', -1], ['Goal_East', 1]]) {
+  const frame = mergeGeometries([
+    at(new THREE.CylinderGeometry(0.07, 0.07, 2.44, 8), 0, 1.22, -3.66),
+    at(new THREE.CylinderGeometry(0.07, 0.07, 2.44, 8), 0, 1.22, 3.66),
+    at(new THREE.CylinderGeometry(0.07, 0.07, 7.32, 8).rotateX(PI / 2), 0, 2.44, 0)
+  ]);
+  const g = node(nm, [m(nm + '_Frame', frame, std('GoalWhite', '#ffffff', { roughness: 0.4 })), m(nm + '_Net', at(new THREE.BoxGeometry(2, 2.44, 7.32), s, 1.22, 0), M.goalNet)], { type: 'Equipment', label: nm.replace('_', ' ') });
+  g.position.set(50 * s, H, ZC); root.add(g);
+}
+
+// ---------- Canopy ----------
+{
+  const PX = L / 2 + 0.4, PZ = W / 2 + 0.4, R = 12, segs = [];
+  const sx = 2 * (PX - R), sz = 2 * (PZ - R), q = PI * R / 2;
+  const line = (x0, z0, dx, dz, nx, nz, len) => ({ len, at: s => ({ x: x0 + dx * s, z: z0 + dz * s, nx, nz }) });
+  const arcS = (cx, cz, a0) => ({ len: q, at: s => { const a = a0 + s / R; return { x: cx + R * Math.cos(a), z: cz + R * Math.sin(a), nx: Math.cos(a), nz: Math.sin(a) }; } });
+  segs.push(line(-PX + R, -PZ, 1, 0, 0, -1, sx), arcS(PX - R, -PZ + R, -PI / 2), line(PX, -PZ + R, 0, 1, 1, 0, sz), arcS(PX - R, PZ - R, 0),
+            line(PX - R, PZ, -1, 0, 0, 1, sx), arcS(-PX + R, PZ - R, PI / 2), line(-PX, PZ - R, 0, -1, -1, 0, sz), arcS(-PX + R, -PZ + R, PI));
+  const PER = segs.reduce((s, g) => s + g.len, 0);
+  const perim = u => { u = ((u % PER) + PER) % PER; for (const g of segs) { if (u <= g.len) return g.at(u); u -= g.len; } return segs[0].at(0); };
+  const prof = new THREE.SplineCurve([[0, 0], [2.2, 3.5], [2.7, 7], [1.2, 10.5], [-2.4, 13.3], [-6.2, 14.6]].map(p => new THREE.Vector2(...p)));
+  const pt = (u, t) => { const qq = perim(u), p = prof.getPoint(t), k = 1 + 0.45 * Math.max(0, -qq.nz) ** 2; return new V3(qq.x + qq.nx * p.x * k, H + PARA + p.y * k, qq.z + qq.nz * p.x * k); };
+  const ribs = [], purl = [];
+  const nR = Math.round(PER / 6);
+  for (let i = 0; i < nR; i++) { const u = i * PER / nR, pts = []; for (let j = 0; j <= 16; j++) pts.push(pt(u, j / 16)); ribs.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.22, 6)); }
+  for (const t of [0.12, 0.27, 0.42, 0.57, 0.72, 0.86, 1]) {
+    const pts = []; for (let u = 0; u < PER; u += 3) pts.push(pt(u, t));
+    purl.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), pts.length * 2, t === 1 ? 0.2 : 0.1, 5, true));
+  }
+  const netTex = canvasTex(64, 64, g => { g.fillStyle = 'rgba(255,255,255,.10)'; g.fillRect(0, 0, 64, 64); g.fillStyle = 'rgba(255,255,255,.8)'; g.fillRect(0, 0, 64, 3); g.fillRect(0, 0, 3, 64); }, true);
+  const nu = Math.round(PER / 2), nt = 18, pos = [], uv = [], idx = [];
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nt; j++) { const u = i * PER / nu, p = pt(u, j / nt); pos.push(p.x, p.y, p.z); uv.push(u / 1.6, j * 20 / nt / 1.6); }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nt; j++) { const a = i * (nt + 1) + j, b = a + nt + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const net = new THREE.BufferGeometry();
+  net.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); net.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  net.setIndex(idx); net.computeVertexNormals();
+  root.add(node('Canopy', [
+    m('Canopy_Arches', mergeGeometries(ribs), M.steel),
+    m('Canopy_Purlins', mergeGeometries(purl), M.steel),
+    m('Canopy_Net', net, std('CanopyNet', '#ffffff', { map: netTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.6 }))
+  ], { type: 'Roof structure', label: 'Steel-arch canopy', arches: nR, tagAnchor: [-35, H + PARA + 21, -48] }));
+}
+
+// ---------- Floodlights: lamp geometry is baked in model space (origin far from the hinge) ----------
+for (const [nm, sx, sz] of [['Floodlight_NW', -1, -1], ['Floodlight_NE', 1, -1], ['Floodlight_SW', -1, 1], ['Floodlight_SE', 1, 1]]) {
+  const x = sx * (L / 2 - 7), z = sz * (W / 2 - 6), top = H + 30;
+  const mast = at(new THREE.CylinderGeometry(0.35, 0.6, 30, 10), x, H + 15, z);
+  const tmp = new THREE.Object3D(); tmp.position.set(x, top, z); tmp.lookAt(0, H, ZC); tmp.updateMatrix();
+  const lamp = tx(new THREE.BoxGeometry(6, 3.4, 0.6), tmp.matrix);
+  const bracket = at(new THREE.BoxGeometry(1.2, 1.2, 1.2), x, top - 1.9, z);
+  root.add(node(nm, [m(nm + '_Mast', mergeGeometries([mast, bracket]), M.mast), m(nm + '_Lamp', lamp, M.lamp)], { type: 'Floodlight', label: nm.replace('_', ' '), lamps: 48 }));
+}
+
+// ---------- Roof access gate in the east parapet (also baked in model space) ----------
+root.add(node('AccessGate', [m('AccessGate_Leaf', at(new THREE.BoxGeometry(0.12, 2.2, 6), L / 2 - 0.2, H + 1.1, 0), M.gate)], { type: 'Gate', label: 'Roof access gate' }));
+
+root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
+async function exportGlb() {
+  const scene = new THREE.Scene(); scene.add(root);
+  const buf = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 2048 });
+  return buf;
+}
+window.exportGlb = async () => { const b = new Uint8Array(await exportGlb()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+document.getElementById('go').onclick = async () => {
+  const buf = await exportGlb();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' })); a.download = 'stadium.glb'; a.click();
+  document.getElementById('out').textContent = 'Exported ' + (buf.byteLength / 1048576).toFixed(2) + ' MB';
+};
+window.ready = true;
+</script>
+</body>
+</html>

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stadium Digital Twin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a calm operations console for a real campus building.
+IDEA: a facility control room screen — the live model in the middle, part list and readouts at the sides.
+PICTURE: the full-screen Three.js viewport with floating status tags pinned to each part.
+COLOUR and TYPE: track red #c4483b as the accent, status green/amber/grey; Barlow Condensed titles, Inter text, tabular numbers.
+LAYOUT: viewport fills the screen; controls left, selection summary right; on phones both become sheets.
+*/
+:root{color-scheme:light dark;--card:light-dark(rgba(255,255,255,.92),rgba(20,26,32,.9));--ink:light-dark(#151a1f,#eef2f4);--mute:light-dark(#5a6570,#a6b1ba);--line:light-dark(rgba(0,0,0,.1),rgba(255,255,255,.13));--soft:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.07));--red:#c4483b;--ok:#2f8f4e;--warn:#c98a12;--off:#8a939b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#dfe6ea}
+body{font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink)}
+#view{position:fixed;inset:0}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+.labels{position:absolute;inset:0;pointer-events:none}
+.tag{pointer-events:auto;cursor:pointer;display:flex;align-items:center;gap:6px;padding:3px 8px 3px 6px;border-radius:999px;background:rgba(17,22,27,.82);color:#fff;font:500 12px/1.2 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25);transform:translateY(-14px);transition:background .15s}
+.tag::after{content:"";position:absolute;left:50%;bottom:-5px;width:2px;height:5px;background:rgba(17,22,27,.82);transform:translateX(-50%)}
+.tag b{font-weight:600}.tag span{opacity:.8;font-variant-numeric:tabular-nums}
+.tag.sel{background:var(--red)}.tag.sel::after{background:var(--red)}
+.pip{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ok)}
+.pip.warn{background:var(--warn)}.pip.off{background:var(--off)}
+.hideTags .tag:not(.sel){display:none}
+.side,.info{position:fixed;background:var(--card);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.14);overflow:auto}
+.side{top:14px;left:14px;bottom:14px;width:300px;padding:16px}
+.info{top:14px;right:14px;width:300px;max-height:calc(100% - 28px);padding:16px}
+h1{font:600 30px/1.05 'Barlow Condensed',Inter,sans-serif;margin:0 0 4px}
+h2{font:600 13px/1.3 Inter,sans-serif;color:var(--mute);margin:16px 0 8px}
+.sub{margin:0;color:var(--mute);font-size:13px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--soft);border-radius:10px}
+button,.file{font:500 13.5px Inter,system-ui,sans-serif;min-height:38px;padding:6px 10px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+button:hover,.file:hover{background:var(--soft)}
+button:focus-visible,input:focus-visible,.file:focus-within{outline:2px solid var(--red);outline-offset:2px}
+.seg button{border:0}
+.seg button.on{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.15);color:var(--red);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.row button{flex:1 1 auto}
+button.on:not(.seg button){background:var(--red);border-color:var(--red);color:#fff}
+.parts{display:grid;gap:4px}
+.parts button{display:flex;align-items:center;gap:8px;text-align:left;min-height:34px}
+.parts button .pip{margin-left:auto}
+.parts button.sel{border-color:var(--red);box-shadow:inset 3px 0 0 var(--red)}
+label.sl{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;font-size:13px;margin:6px 0}
+label.sl output{font-variant-numeric:tabular-nums;color:var(--mute);min-width:44px;text-align:right}
+input[type=range]{width:100%;accent-color:var(--red);min-height:28px}
+.file{display:flex;align-items:center;justify-content:center;position:relative}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.note{font-size:12.5px;color:var(--mute);margin:8px 0 0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:10px 0 0}
+dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.big{font:600 26px/1.1 'Barlow Condensed',Inter,sans-serif;margin:2px 0 2px}
+.status{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.kicker{color:var(--mute);font-size:12.5px}
+#load{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;min-width:260px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.15)}
+#bar{height:6px;border-radius:3px;background:var(--soft);margin-top:10px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--red)}
+.gone{display:none!important}
+#sheetBtn{display:none}
+@media(max-width:760px){
+ .side{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:46vh;padding:12px}
+ .side.min{max-height:56px;overflow:hidden}
+ .info{top:8px;left:8px;right:8px;width:auto;max-height:30vh;padding:12px}
+ h1{font-size:24px}.sub{display:none}
+ #sheetBtn{display:block;position:absolute;right:10px;top:10px;min-height:34px}
+ .big{font-size:22px}
+}
+@media(prefers-reduced-motion:reduce){.tag{transition:none}}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="load"><div id="loadTxt">Loading models/stadium.glb…</div><div id="bar"><i></i></div></div>
+
+<aside class="side" id="side" aria-label="Controls">
+ <button id="sheetBtn" aria-expanded="true">Hide</button>
+ <h1>Stadium digital twin</h1>
+ <p class="sub">Week 02 rooftop stadium loaded from .glb. Click a part to inspect it, double-click to fly to it. Drag to orbit, scroll to zoom.</p>
+
+ <h2>Camera</h2>
+ <div class="seg" role="group" aria-label="Projection">
+  <button id="camP" class="on">Perspective</button>
+  <button id="camI">Isometric</button>
+ </div>
+ <div class="row" style="margin-top:6px">
+  <button id="home">Overview</button>
+  <button id="isoTurn" disabled>Turn 90°</button>
+ </div>
+
+ <h2>Focus on a part</h2>
+ <div class="parts" id="parts"></div>
+
+ <h2>Moving parts (pivot groups)</h2>
+ <div class="row">
+  <button id="gateBtn">Open gate</button>
+  <button id="lightBtn" class="on">Floodlights on</button>
+ </div>
+ <label class="sl">Lamp tilt <input id="tilt" type="range" min="-35" max="35" value="0"><output id="tiltOut">0°</output></label>
+
+ <h2>Selected part transform</h2>
+ <label class="sl">Rotate Y <input id="rotY" type="range" min="-180" max="180" value="0" disabled><output id="rotOut">0°</output></label>
+ <label class="sl">Lift <input id="lift" type="range" min="0" max="20" step="0.5" value="0" disabled><output id="liftOut">0 m</output></label>
+ <div class="row"><button id="resetPart" disabled>Reset part</button><button id="tagsBtn" class="on">Status tags</button></div>
+
+ <h2>Model</h2>
+ <label class="file">Open another .glb<input id="file" type="file" accept=".glb,.gltf"></label>
+ <p class="note" id="calib"></p>
+ <p class="note">Status values are simulated to show how live sensor data would appear.</p>
+</aside>
+
+<section class="info" id="info" aria-live="polite"></section>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const $ = s => document.querySelector(s);
+const V3 = THREE.Vector3, DEG = THREE.MathUtils.DEG2RAD;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ============ 1. Lighting & renderer ============ */
+const view = $('#view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;          // correct colour output
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;                         // shadows
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+view.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer();                 // HTML tags pinned to 3D points
+labelRenderer.domElement.className = 'labels';
+view.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe6ea');
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;   // image-based light
+scene.environmentIntensity = 0.85;
+
+const sun = new THREE.DirectionalLight('#fff4e2', 2.4);
+sun.position.set(14, 24, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 80 });
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+
+const ground = new THREE.Mesh(new THREE.CircleGeometry(80, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#cdd5d9', roughness: 1 }));
+ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(160, 80, '#b3bdc3', '#c2cacf'); grid.position.y = 0.002; scene.add(grid);
+
+/* ============ 3. Cameras: perspective + isometric (orthographic) ============ */
+const persp = new THREE.PerspectiveCamera(45, 1, 0.1, 600);
+const FR = 13;                                             // ortho half-height at zoom 1
+const ortho = new THREE.OrthographicCamera(-FR, FR, FR, -FR, 0.1, 600);
+let camera = persp;
+persp.position.set(22, 16, 24);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 1; controls.maxDistance = 150;
+controls.target.set(0, 2, 0);
+
+const ISO = new V3(1, 1, 1).normalize();                   // 35.26° elevation, 45° azimuth
+let isoTurns = 0;
+const isoDir = () => ISO.clone().applyAxisAngle(new V3(0, 1, 0), isoTurns * Math.PI / 2);
+
+/* ============ state ============ */
+const TARGET = 20;                                         // longest side after calibration (world units)
+let model = null, calib = null, parts = [], selected = null, boxHelper = null, fly = null;
+const st = { lights: true, gate: false, tilt: 0, tiltNow: 0, gateNow: 0, tags: true };
+const floodPivots = [], gatePivots = [];
+
+/* ============ 2. Calibration (Box3) & pivot groups ============ */
+function calibrate(obj) {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new V3()), center = box.getCenter(new V3());
+  const s = TARGET / Math.max(size.x, size.y, size.z);
+  obj.scale.setScalar(s);
+  obj.position.set(-center.x * s, -box.min.y * s, -center.z * s);   // centred in x/z, sitting on y = 0
+  obj.updateMatrixWorld(true);
+  return { size, center, s };
+}
+// Insert a Group at a world-space point between obj and its parent; rotating the group
+// turns obj around that point (its hinge/centre) instead of the model origin.
+function makePivot(obj, worldPoint, name) {
+  const parent = obj.parent;
+  parent.updateMatrixWorld(true);
+  const pivot = new THREE.Group(); pivot.name = name;
+  pivot.position.copy(parent.worldToLocal(worldPoint.clone()));
+  parent.add(pivot);
+  pivot.attach(obj);                                       // keeps obj's world transform
+  pivot.userData.base = pivot.position.clone();
+  return pivot;
+}
+const localAxis = (obj, worldAxis) => worldAxis.clone().transformDirection(obj.matrixWorld.clone().invert()).normalize();
+
+function buildPivots() {
+  for (const p of parts) {
+    const t = p.type;
+    if (t === 'Floodlight') {
+      const lamp = p.obj.children.find(c => c.isMesh && /lamp/i.test(c.name));
+      if (!lamp) continue;
+      const b = new THREE.Box3().setFromObject(lamp), c = b.getCenter(new V3());
+      const facing = new V3(-c.x, 0, -c.z).normalize();               // towards the pitch
+      const axisW = new V3(0, 1, 0).cross(facing).normalize();        // horizontal hinge axis
+      const pv = makePivot(lamp, c, p.name + '_TiltPivot');
+      pv.userData.axis = localAxis(pv.parent, axisW);
+      floodPivots.push(pv);
+    }
+    if (t === 'Gate') {
+      const leaf = p.obj.children[0];
+      const b = new THREE.Box3().setFromObject(leaf);
+      const hinge = new V3((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z);  // hinge on one edge
+      const pv = makePivot(leaf, hinge, 'AccessGate_HingePivot');
+      gatePivots.push(pv);
+    }
+  }
+}
+
+/* ============ parts, materials, tags ============ */
+const pretty = n => n.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+function collectParts(root) {
+  let top = root;
+  while (top.children.length === 1 && !top.children[0].isMesh) top = top.children[0];
+  const list = top.children.length ? top.children : [top];
+  const modelR = new THREE.Box3().setFromObject(root).getSize(new V3()).length() / 2;
+  return list.map((obj, i) => {
+    const meshes = []; obj.traverse(o => o.isMesh && meshes.push(o));
+    for (const me of meshes) {
+      me.castShadow = me.receiveShadow = true;
+      me.material = Array.isArray(me.material) ? me.material.map(m => m.clone()) : me.material.clone();
+      const m = [].concat(me.material)[0];
+      me.userData.baseEm = m.emissive ? m.emissive.clone() : null;
+      me.userData.baseEI = m.emissiveIntensity ?? 1;
+      me.geometry.computeBoundingSphere();
+      const r = me.geometry.boundingSphere.radius * root.scale.x;
+      me.userData.passThrough = !!m.transparent && r > modelR * 0.3;   // big see-through skins (canopy net)
+    }
+    const name = obj.name || 'Part ' + (i + 1);
+    return { obj, name, label: obj.userData.label || pretty(name), type: obj.userData.type || (obj.isMesh ? 'Mesh' : 'Group'),
+             meshes, sim: Math.random(), spin: null, status: ['ok', 'Online'] };
+  });
+}
+function addTag(p) {
+  const el = document.createElement('div'); el.className = 'tag';
+  el.innerHTML = '<i class="pip"></i><b></b><span></span>';
+  el.querySelector('b').textContent = p.label;
+  el.addEventListener('click', e => { e.stopPropagation(); select(p, true); });
+  let top;
+  const a = p.obj.userData.tagAnchor;                      // optional sensor point stored in the .glb extras
+  if (Array.isArray(a) && a.length === 3) top = p.obj.parent.localToWorld(new V3(...a));
+  else { const box = new THREE.Box3().setFromObject(p.obj); top = new V3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2); }
+  const tag = new CSS2DObject(el);
+  tag.position.copy(p.obj.worldToLocal(top));             // child of the part, so it follows moves
+  p.obj.add(tag); p.tag = tag; p.el = el;
+}
+
+/* simulated live readings (digital-twin style) */
+const walk = (p, lo, hi) => { p.sim = Math.min(1, Math.max(0, p.sim + (Math.random() - 0.5) * 0.12)); return Math.round(lo + p.sim * (hi - lo)); };
+function statusOf(p) {
+  switch (p.type) {
+    case 'Floodlight': return st.lights ? ['ok', `On · ${walk(p, 1720, 1900).toLocaleString()} lux`] : ['off', 'Off'];
+    case 'Gate': return st.gate ? ['warn', 'Open'] : ['ok', 'Closed'];
+    case 'Sport surface': return /pitch/i.test(p.name) ? ['ok', `In use · ${walk(p, 10, 22)} players`] : ['ok', `${walk(p, 2, 14)} runners`];
+    case 'Seating': return ['ok', `Occupancy ${walk(p, 4, 38)}%`];
+    case 'Roof structure': { const w = walk(p, 6, 46); return [w > 38 ? 'warn' : 'ok', `Wind ${w} km/h`]; }
+    case 'Building': return ['ok', `Power ${walk(p, 280, 360)} kW`];
+    case 'Structure': return ['ok', `Surface ${walk(p, 31, 39)} °C`];
+    case 'Access': return ['ok', 'Clear'];
+    case 'Equipment': return ['ok', 'In position'];
+    default: return ['ok', 'Online'];
+  }
+}
+function refreshStatus() {
+  for (const p of parts) {
+    p.status = statusOf(p);
+    if (p.el) { p.el.querySelector('.pip').className = 'pip ' + p.status[0]; p.el.querySelector('span').textContent = p.status[1]; }
+    const b = document.querySelector(`.parts button[data-i="${parts.indexOf(p)}"] .pip`);
+    if (b) b.className = 'pip ' + p.status[0];
+  }
+  renderInfo();
+}
+
+/* ============ loading ============ */
+const loader = new GLTFLoader();
+function onLoaded(gltf, fileName) {
+  if (model) { scene.remove(model); model.traverse(o => { if (o.isMesh) { o.geometry.dispose(); [].concat(o.material).forEach(m => m.dispose()); } }); }
+  floodPivots.length = gatePivots.length = 0; select(null);
+  model = gltf.scene; model.name = fileName;
+  calib = calibrate(model);
+  scene.add(model);
+  parts = collectParts(model);
+  buildPivots();
+  parts.forEach(addTag);
+  $('#parts').innerHTML = parts.map((p, i) => `<button data-i="${i}"><span>${esc(p.label)}</span><i class="pip"></i></button>`).join('');
+  const hasFlood = floodPivots.length > 0, hasGate = gatePivots.length > 0;
+  $('#gateBtn').disabled = !hasGate; $('#lightBtn').disabled = !hasFlood; $('#tilt').disabled = !hasFlood;
+  const s = calib.size, c = calib.center;
+  $('#calib').textContent = `Calibrated with Box3: original ${s.x.toFixed(1)} × ${s.y.toFixed(1)} × ${s.z.toFixed(1)} m, scaled ×${calib.s.toFixed(4)}, centre offset (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)}) moved to the origin.`;
+  model.userData.file = fileName;
+  $('#load').classList.add('gone');
+  applyLights(); refreshStatus(); goHome(true);
+}
+function loadUrl(url) {
+  loader.load(url, g => onLoaded(g, url.split('/').pop()), x => {
+    if (x.total) { $('#bar i').style.width = (x.loaded / x.total * 100).toFixed(0) + '%'; $('#loadTxt').textContent = `Loading ${url} · ${(x.loaded / 1048576).toFixed(1)} MB`; }
+  }, err => {
+    $('#loadTxt').textContent = 'Could not load models/stadium.glb. Run the folder through a local server (see README), or pick the .glb with “Open another .glb”.';
+    $('#bar').classList.add('gone'); console.error(err);
+  });
+}
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  loader.parse(await f.arrayBuffer(), '', g => onLoaded(g, f.name), err => alertBox('Could not read ' + f.name + ': ' + err.message));
+});
+const alertBox = t => { $('#load').classList.remove('gone'); $('#loadTxt').textContent = t; $('#bar').classList.add('gone'); };
+
+/* ============ 4. Raycasting & selection ============ */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function partFromHit(o) { while (o) { const p = parts.find(q => q.obj === o); if (p) return p; o = o.parent; } return null; }
+function pick(ev) {
+  if (!model) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObject(model, true).filter(h => h.object.isMesh && h.object.visible);
+  const hit = hits.find(h => !h.object.userData.passThrough) || hits[0];   // click through the canopy net
+  return hit ? partFromHit(hit.object) : null;
+}
+let down = null, hoverQueued = false, lastMove = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) { down = null; return; }
+  down = null; select(pick(e));
+});
+renderer.domElement.addEventListener('dblclick', e => { const p = pick(e); if (p) select(p, true); });   // double-click = select + focus
+renderer.domElement.addEventListener('pointermove', e => {
+  lastMove = e; if (hoverQueued || e.pointerType !== 'mouse') return; hoverQueued = true;
+  requestAnimationFrame(() => { hoverQueued = false; renderer.domElement.style.cursor = pick(lastMove) ? 'pointer' : 'grab'; });
+});
+
+function highlight(p, on) {
+  for (const me of p.meshes) for (const m of [].concat(me.material)) {
+    if (!m.emissive) continue;
+    if (on) { m.emissive.set('#3aa0ff'); m.emissiveIntensity = 0.25; }
+    else { m.emissive.copy(me.userData.baseEm); m.emissiveIntensity = me.userData.baseEI; }
+  }
+  if (!on && p.type === 'Floodlight') applyLights();
+}
+function select(p, focus = false) {
+  if (selected) { highlight(selected, false); selected.el?.classList.remove('sel'); }
+  if (boxHelper) { scene.remove(boxHelper); boxHelper.dispose(); boxHelper = null; }
+  selected = p || null;
+  document.querySelectorAll('.parts button').forEach(b => b.classList.toggle('sel', p && +b.dataset.i === parts.indexOf(p)));
+  if (selected) {
+    highlight(selected, true); selected.el?.classList.add('sel');
+    boxHelper = new THREE.BoxHelper(selected.obj, '#c4483b'); scene.add(boxHelper);
+    if (focus) focusOn(selected.obj);
+  }
+  for (const id of ['#rotY', '#lift', '#resetPart']) $(id).disabled = !selected;
+  const sp = selected?.spin;
+  $('#rotY').value = sp ? Math.round(sp.rotation.y / DEG) : 0;
+  $('#lift').value = sp ? (sp.position.y - sp.userData.base.y) : 0;
+  syncOutputs(); renderInfo();
+}
+
+/* summary panel */
+function stats(obj) {
+  let meshes = 0, tris = 0; const mats = new Set();
+  obj.traverse(o => { if (!o.isMesh) return; meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; [].concat(o.material).forEach(m => mats.add(m.name || m.uuid)); });
+  return { meshes, tris: Math.round(tris), mats: mats.size };
+}
+const m1 = v => v.toFixed(1);
+function renderInfo() {
+  const el = $('#info');
+  if (!model) { el.innerHTML = '<p class="kicker">Waiting for the model…</p>'; return; }
+  if (!selected) {
+    const s = stats(model), z = calib.size;
+    el.innerHTML = `<div class="kicker">Model summary</div><div class="big">${esc(model.userData.file)}</div>
+      <dl><dt>Parts</dt><dd>${parts.length}</dd><dt>Meshes</dt><dd>${s.meshes}</dd><dt>Triangles</dt><dd>${s.tris.toLocaleString()}</dd>
+      <dt>Materials</dt><dd>${s.mats}</dd><dt>Real size</dt><dd>${m1(z.x)} × ${m1(z.y)} × ${m1(z.z)} m</dd><dt>Scale</dt><dd>×${calib.s.toFixed(4)}</dd>
+      <dt>Alerts</dt><dd>${parts.filter(p => p.status[0] === 'warn').length}</dd></dl>
+      <p class="note">Click a part in the scene, a tag, or the list to see its summary.</p>`;
+    return;
+  }
+  const p = selected, b = new THREE.Box3().setFromObject(p.obj), sz = b.getSize(new V3()).divideScalar(calib.s), c = b.getCenter(new V3());
+  const real = model.worldToLocal(c.clone());              // back to model-space metres
+  const s = stats(p.obj);
+  const extras = Object.entries(p.obj.userData).filter(([k, v]) => !['label', 'type', 'base', 'name'].includes(k) && typeof v !== 'object');
+  el.innerHTML = `<div class="kicker">${esc(p.type)}</div><div class="big">${esc(p.label)}</div>
+    <div class="status"><i class="pip ${p.status[0]}"></i>${esc(p.status[1])}</div>
+    <dl><dt>Node</dt><dd>${esc(p.name)}</dd><dt>Size</dt><dd>${m1(sz.x)} × ${m1(sz.y)} × ${m1(sz.z)} m</dd>
+    <dt>Centre</dt><dd>${m1(real.x)}, ${m1(real.y)}, ${m1(real.z)} m</dd><dt>Meshes</dt><dd>${s.meshes}</dd>
+    <dt>Triangles</dt><dd>${s.tris.toLocaleString()}</dd><dt>Materials</dt><dd>${s.mats}</dd>
+    ${extras.map(([k, v]) => `<dt>${esc(pretty(k).replace(/^./, c => c.toUpperCase()))}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <div class="row" style="margin-top:12px"><button id="fBtn">Focus camera</button><button id="dBtn">Deselect</button></div>`;
+  $('#fBtn').onclick = () => focusOn(p.obj); $('#dBtn').onclick = () => select(null);
+}
+
+/* ============ 3. Focus with lerp, overview, projection switch ============ */
+function frameDistance(radius) {
+  const v = persp.fov * DEG / 2, h = Math.atan(Math.tan(v) * persp.aspect);
+  return radius / Math.sin(Math.min(v, h)) * 1.05;
+}
+function focusOn(obj) {
+  const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new V3());
+  const r = Math.max(b.getSize(new V3()).length() / 2, 0.6);
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  if (camera === persp) fly = { pos: c.clone().addScaledVector(dir, frameDistance(r)), target: c };
+  else fly = { pos: c.clone().addScaledVector(isoDir(), 60), target: c, zoom: FR / (r * 1.1) };
+}
+function goHome(instant) {
+  const c = new V3(0, 2.2, 0);
+  if (camera === persp) fly = { pos: new V3(19, 14, 21), target: c };
+  else fly = { pos: c.clone().addScaledVector(isoDir(), 60), target: c, zoom: 1 };
+  if (instant || reduce) step(1);
+}
+function setProjection(iso) {
+  const tgt = controls.target.clone();
+  if (iso && camera === persp) {
+    const dist = persp.position.distanceTo(tgt);
+    ortho.position.copy(tgt).addScaledVector(isoDir(), 60);
+    ortho.zoom = FR / (dist * Math.tan(persp.fov * DEG / 2)); ortho.updateProjectionMatrix();
+    camera = ortho; controls.enableRotate = false;            // strict isometric angle
+  } else if (!iso && camera === ortho) {
+    const dir = ortho.position.clone().sub(tgt).normalize();
+    persp.position.copy(tgt).addScaledVector(dir, FR / ortho.zoom / Math.tan(persp.fov * DEG / 2));
+    camera = persp; controls.enableRotate = true;
+  }
+  controls.object = camera; controls.update();
+  $('#camP').classList.toggle('on', !iso); $('#camI').classList.toggle('on', iso); $('#isoTurn').disabled = !iso;
+  if (iso) fly = { pos: tgt.clone().addScaledVector(isoDir(), 60), target: tgt, zoom: ortho.zoom };
+  resize();
+}
+function step(k) {
+  if (!fly) return;
+  camera.position.lerp(fly.pos, k);
+  controls.target.lerp(fly.target, k);
+  if (fly.zoom && camera.isOrthographicCamera) { camera.zoom += (fly.zoom - camera.zoom) * k; camera.updateProjectionMatrix(); }
+  if (camera.position.distanceTo(fly.pos) < 0.01 && controls.target.distanceTo(fly.target) < 0.01 && (!fly.zoom || Math.abs(fly.zoom - camera.zoom) < 0.002)) fly = null;
+}
+controls.addEventListener('start', () => { fly = null; });
+
+/* ============ UI wiring ============ */
+$('#camP').onclick = () => setProjection(false);
+$('#camI').onclick = () => setProjection(true);
+$('#isoTurn').onclick = () => { isoTurns = (isoTurns + 1) % 4; fly = { pos: controls.target.clone().addScaledVector(isoDir(), 60), target: controls.target.clone(), zoom: camera.zoom }; };
+$('#home').onclick = () => { select(null); goHome(); };
+$('#parts').addEventListener('click', e => { const b = e.target.closest('button'); if (b) select(parts[+b.dataset.i], true); });
+$('#gateBtn').onclick = () => { st.gate = !st.gate; $('#gateBtn').textContent = st.gate ? 'Close gate' : 'Open gate'; $('#gateBtn').classList.toggle('on', st.gate); refreshStatus(); };
+function applyLights() {
+  for (const p of parts) if (p.type === 'Floodlight' && p !== selected) for (const me of p.meshes) if (/lamp/i.test(me.name)) { const m = me.material; m.emissive.set('#fff1cc'); m.emissiveIntensity = st.lights ? 2.2 : 0; }
+}
+$('#lightBtn').onclick = () => { st.lights = !st.lights; $('#lightBtn').textContent = st.lights ? 'Floodlights on' : 'Floodlights off'; $('#lightBtn').classList.toggle('on', st.lights); applyLights(); refreshStatus(); };
+$('#tilt').oninput = e => { st.tilt = +e.target.value; syncOutputs(); };
+function spinPivot() {
+  if (!selected) return null;
+  if (!selected.spin) { const c = new THREE.Box3().setFromObject(selected.obj).getCenter(new V3()); selected.spin = makePivot(selected.obj, c, selected.name + '_Pivot'); }
+  return selected.spin;
+}
+$('#rotY').oninput = e => { const pv = spinPivot(); if (pv) pv.rotation.y = +e.target.value * DEG; syncOutputs(); };
+$('#lift').oninput = e => { const pv = spinPivot(); if (pv) pv.position.y = pv.userData.base.y + +e.target.value; syncOutputs(); };
+$('#resetPart').onclick = () => { const pv = selected?.spin; if (pv) { pv.rotation.set(0, 0, 0); pv.position.copy(pv.userData.base); } $('#rotY').value = 0; $('#lift').value = 0; syncOutputs(); };
+$('#tagsBtn').onclick = () => { st.tags = !st.tags; $('#tagsBtn').classList.toggle('on', st.tags); labelRenderer.domElement.classList.toggle('hideTags', !st.tags); };
+$('#sheetBtn').onclick = () => { const min = $('#side').classList.toggle('min'); $('#sheetBtn').textContent = min ? 'Show' : 'Hide'; $('#sheetBtn').setAttribute('aria-expanded', !min); };
+function syncOutputs() { $('#tiltOut').textContent = $('#tilt').value + '°'; $('#rotOut').textContent = $('#rotY').value + '°'; $('#liftOut').textContent = $('#lift').value + ' m'; }
+addEventListener('keydown', e => { if (e.key === 'Escape') select(null); if (e.key.toLowerCase() === 'f' && selected && e.target === document.body) focusOn(selected.obj); });
+
+/* ============ resize + loop ============ */
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight, a = w / h;
+  renderer.setSize(w, h, false); labelRenderer.setSize(w, h);
+  persp.aspect = a; persp.updateProjectionMatrix();
+  ortho.left = -FR * a; ortho.right = FR * a; ortho.top = FR; ortho.bottom = -FR; ortho.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe(view); resize();
+
+const clock = new THREE.Clock(); let simT = 0;
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.1), k = reduce ? 1 : 1 - Math.exp(-dt * 5);
+  step(k);
+  controls.update();
+  // pivot animations (lerped)
+  st.gateNow += ((st.gate ? -100 : 0) - st.gateNow) * k;
+  gatePivots.forEach(pv => pv.rotation.y = st.gateNow * DEG);
+  st.tiltNow += (st.tilt - st.tiltNow) * k;
+  floodPivots.forEach(pv => pv.quaternion.setFromAxisAngle(pv.userData.axis, st.tiltNow * DEG));
+  if (boxHelper) boxHelper.update();
+  if ((simT += dt) > 2.5 && model) { simT = 0; refreshStatus(); }
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+renderer.setAnimationLoop(loop);
+renderInfo();
+loadUrl('models/stadium.glb');
+window.__twin = { get parts() { return parts; }, select, focusOn, setProjection, get camera() { return camera; }, st };
+</script>
+</body>
+</html>
